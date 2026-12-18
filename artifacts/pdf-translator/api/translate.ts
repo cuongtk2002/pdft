@@ -22,6 +22,36 @@ function getErrorMessage(value: unknown): string | undefined {
   return JSON.stringify(value);
 }
 
+function getOpenRouterErrorMessage(value: unknown, status: number, model: string): string {
+  const root = value && typeof value === 'object'
+    ? value as Record<string, unknown>
+    : undefined;
+  const providerError = root?.error && typeof root.error === 'object'
+    ? root.error as Record<string, unknown>
+    : root;
+  const metadata = providerError?.metadata && typeof providerError.metadata === 'object'
+    ? providerError.metadata as Record<string, unknown>
+    : undefined;
+  const parts = [
+    `OpenRouter HTTP ${status} (${model})`,
+    getErrorMessage(value),
+  ];
+
+  if (typeof providerError?.code === 'string' || typeof providerError?.code === 'number') {
+    parts.push(`code: ${providerError.code}`);
+  }
+  if (typeof metadata?.provider_name === 'string') {
+    parts.push(`provider: ${metadata.provider_name}`);
+  }
+
+  const rawDetails = getErrorMessage(metadata?.raw);
+  if (rawDetails) {
+    parts.push(`provider detail: ${rawDetails.slice(0, 600)}`);
+  }
+
+  return parts.filter(Boolean).join(' — ');
+}
+
 function extractTranslationValue(text: string): string | undefined {
   const keyMatch = /["']?translation["']?\s*:\s*/i.exec(text);
   if (!keyMatch) return undefined;
@@ -118,7 +148,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (!openrouterRes.ok) {
       const errData: unknown = await openrouterRes.json().catch(() => ({}));
-      const message = getErrorMessage(errData) || `OpenRouter error ${openrouterRes.status}`;
+      const message = getOpenRouterErrorMessage(errData, openrouterRes.status, model);
+      console.error('OpenRouter request failed:', { status: openrouterRes.status, model, error: errData });
       return res.status(500).json({ error: message });
     }
 
