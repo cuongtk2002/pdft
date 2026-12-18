@@ -9,6 +9,19 @@ interface TranslateRequestBody {
   notes?: string;
 }
 
+function getErrorMessage(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return undefined;
+
+  const error = value as Record<string, unknown>;
+  if (typeof error.message === 'string' && error.message) return error.message;
+
+  const nestedMessage = getErrorMessage(error.error);
+  if (nestedMessage) return nestedMessage;
+
+  return JSON.stringify(value);
+}
+
 function extractTranslationValue(text: string): string | undefined {
   const keyMatch = /["']?translation["']?\s*:\s*/i.exec(text);
   if (!keyMatch) return undefined;
@@ -93,7 +106,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             role: 'user',
             content: [
               { type: 'text', text: translationPrompt },
-              { type: 'image_url', image_url: `data:image/png;base64,${imageBase64}` },
+              {
+                type: 'image_url',
+                image_url: { url: `data:image/png;base64,${imageBase64}` },
+              },
             ],
           },
         ],
@@ -101,8 +117,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     if (!openrouterRes.ok) {
-      const errData: any = await openrouterRes.json().catch(() => ({}));
-      const message = errData?.error || `OpenRouter error ${openrouterRes.status}`;
+      const errData: unknown = await openrouterRes.json().catch(() => ({}));
+      const message = getErrorMessage(errData) || `OpenRouter error ${openrouterRes.status}`;
       return res.status(500).json({ error: message });
     }
 
