@@ -2,11 +2,24 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 
 
 interface TranslateRequestBody {
-  model?: string;
   imageBase64: string;
   sourceLanguage: string;
   targetLanguage: string;
   notes?: string;
+}
+
+function getErrorMessage(value: unknown): string | undefined {
+  if (value instanceof Error) return value.message;
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return undefined;
+
+  const error = value as Record<string, unknown>;
+  if (typeof error.message === 'string' && error.message) return error.message;
+
+  const nestedMessage = getErrorMessage(error.error);
+  if (nestedMessage) return nestedMessage;
+
+  return JSON.stringify(value);
 }
 
 function extractTranslationValue(text: string): string | undefined {
@@ -50,10 +63,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     req.body as TranslateRequestBody;
 
 
-  // Lấy API key từ biến môi trường OPENROUTER_API_KEY
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return res.status(500).json({ error: 'Server misconfiguration: OPENROUTER_API_KEY is not set' });
+    return res.status(500).json({ error: 'Server misconfiguration: GEMINI_API_KEY is not set' });
   }
 
   if (!imageBase64) {
@@ -64,8 +76,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
 
-    // Lấy model từ biến môi trường OPENROUTER_MODEL, nếu không có thì dùng mặc định
-    const model = process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3.5-super-vl:free';
+    const model = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
     const sourceDesc = sourceLanguage === 'Auto Detect' ? 'ngôn ngữ được phát hiện' : sourceLanguage;
 
     const translationPrompt = [
@@ -77,37 +88,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .filter(Boolean)
       .join('\n');
 
-    // Gọi OpenRouter API
-    const openrouterRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': process.env.OPENROUTER_REFERER || '', // optional, for OpenRouter analytics
-        'X-Title': 'Gemini PDF Translator',
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: translationPrompt },
-              { type: 'image_url', image_url: `data:image/png;base64,${imageBase64}` },
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: translationPrompt },
+              { inlineData: { mimeType: 'image/png', data: imageBase64 } },
             ],
-          },
-        ],
-      }),
-    });
+          }],
+        }),
+      },
+    );
 
-    if (!openrouterRes.ok) {
-      const errData: any = await openrouterRes.json().catch(() => ({}));
-      const message = errData?.error || `OpenRouter error ${openrouterRes.status}`;
+    if (!geminiRes.ok) {
+      const errData: unknown = await geminiRes.json().catch(() => ({}));
+      const message = getErrorMessage(errData) || `Gemini API error ${geminiRes.status}`;
       return res.status(500).json({ error: message });
     }
 
-    const openrouterData: any = await openrouterRes.json();
-    const rawText = openrouterData.choices?.[0]?.message?.content;
+    const geminiData: any = await geminiRes.json();
+    const rawText = geminiData.candidates?.[0]?.content?.parts
+      ?.map((part: { text?: string }) => part.text || '')
+      .join('');
 
     if (!rawText) {
       return res.status(200).json({ translation: 'No translation received' });
@@ -172,7 +181,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error) {
     console.error('Translation error:', error);
     return res.status(500).json({
-      error: error instanceof Error ? error.message : 'Internal server error',
+      error: getErrorMessage(error) || 'Internal server error',
     });
   }
 }
