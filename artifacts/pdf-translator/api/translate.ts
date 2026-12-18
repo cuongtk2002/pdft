@@ -8,6 +8,20 @@ interface TranslateRequestBody {
   notes?: string;
 }
 
+function getErrorMessage(value: unknown): string | undefined {
+  if (value instanceof Error) return value.message;
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return undefined;
+
+  const error = value as Record<string, unknown>;
+  if (typeof error.message === 'string' && error.message) return error.message;
+
+  const nestedMessage = getErrorMessage(error.error);
+  if (nestedMessage) return nestedMessage;
+
+  return JSON.stringify(value);
+}
+
 function extractTranslationValue(text: string): string | undefined {
   const keyMatch = /["']?translation["']?\s*:\s*/i.exec(text);
   if (!keyMatch) return undefined;
@@ -94,8 +108,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     );
 
     if (!geminiRes.ok) {
-      const errData = await geminiRes.json().catch(() => ({}));
-      const message = errData?.error?.message || `Gemini API error ${geminiRes.status}`;
+      const errData: unknown = await geminiRes.json().catch(() => ({}));
+      const message = getErrorMessage(errData) || `Gemini API error ${geminiRes.status}`;
       return res.status(500).json({ error: message });
     }
 
@@ -167,7 +181,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error) {
     console.error('Translation error:', error);
     return res.status(500).json({
-      error: error instanceof Error ? error.message : 'Internal server error',
+      error: getErrorMessage(error) || 'Internal server error',
     });
   }
 }
