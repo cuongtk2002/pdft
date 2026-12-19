@@ -5,6 +5,19 @@ export interface TranslateOptions {
   notes?: string;
 }
 
+function getErrorMessage(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (!value || typeof value !== "object") return undefined;
+
+  const error = value as Record<string, unknown>;
+  if (typeof error.message === "string" && error.message) return error.message;
+
+  const nestedMessage = getErrorMessage(error.error);
+  if (nestedMessage) return nestedMessage;
+
+  return JSON.stringify(value);
+}
+
 export async function translateWithGemini(options: TranslateOptions): Promise<string> {
   const { imageBase64, sourceLanguage, targetLanguage, notes } = options;
 
@@ -22,8 +35,8 @@ export async function translateWithGemini(options: TranslateOptions): Promise<st
   });
 
   if (!response.ok) {
-    const errData = await response.json().catch(() => ({}));
-    const message = errData?.error || `Server error ${response.status}`;
+    const errData: unknown = await response.json().catch(() => ({}));
+    const message = getErrorMessage(errData) || `Server error ${response.status}`;
     throw new Error(message);
   }
 
@@ -31,7 +44,7 @@ export async function translateWithGemini(options: TranslateOptions): Promise<st
   const text = data?.translation;
 
   if (!text) {
-    throw new Error("No translation returned from Gemini. The model may not have found any text in the image.");
+    throw new Error("No translation was returned. The model may not have found any text in the image.");
   }
 
   return text.trim();
