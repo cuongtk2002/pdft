@@ -93,7 +93,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
 
-    const model = '@cf/meta/llama-4-scout-17b-16e-instruct';
+    const model = process.env.CLOUDFLARE_MODEL || '@cf/google/gemma-4-26b-a4b-it';
     const sourceDesc = sourceLanguage === 'Auto Detect' ? 'ngôn ngữ được phát hiện' : sourceLanguage;
 
     const translationPrompt = [
