@@ -44,7 +44,7 @@ export async function translateWithGemini(options: TranslateOptions): Promise<st
   const text = data?.translation;
 
   if (!text) {
-    throw new Error("No translation returned from Gemini. The model may not have found any text in the image.");
+    throw new Error("No translation was returned. The model may not have found any text in the image.");
   }
 
   return text.trim();

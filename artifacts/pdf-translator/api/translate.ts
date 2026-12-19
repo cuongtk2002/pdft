@@ -2,7 +2,6 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 
 
 interface TranslateRequestBody {
-  model?: string;
   imageBase64: string;
   sourceLanguage: string;
   targetLanguage: string;
@@ -22,34 +21,19 @@ function getErrorMessage(value: unknown): string | undefined {
   return JSON.stringify(value);
 }
 
-function getOpenRouterErrorMessage(value: unknown, status: number, model: string): string {
+function getCloudflareErrorMessage(value: unknown, status: number, model: string): string {
   const root = value && typeof value === 'object'
     ? value as Record<string, unknown>
     : undefined;
-  const providerError = root?.error && typeof root.error === 'object'
-    ? root.error as Record<string, unknown>
+  const providerError = Array.isArray(root?.errors)
+    ? root.errors.map(getErrorMessage).filter(Boolean).join('; ')
+    : root?.error && typeof root.error === 'object'
+      ? getErrorMessage(root.error)
     : root;
-  const metadata = providerError?.metadata && typeof providerError.metadata === 'object'
-    ? providerError.metadata as Record<string, unknown>
-    : undefined;
-  const parts = [
-    `OpenRouter HTTP ${status} (${model})`,
-    getErrorMessage(value),
-  ];
-
-  if (typeof providerError?.code === 'string' || typeof providerError?.code === 'number') {
-    parts.push(`code: ${providerError.code}`);
-  }
-  if (typeof metadata?.provider_name === 'string') {
-    parts.push(`provider: ${metadata.provider_name}`);
-  }
-
-  const rawDetails = getErrorMessage(metadata?.raw);
-  if (rawDetails) {
-    parts.push(`provider detail: ${rawDetails.slice(0, 600)}`);
-  }
-
-  return parts.filter(Boolean).join(' — ');
+  return [
+    `Cloudflare Workers AI HTTP ${status} (${model})`,
+    typeof providerError === 'string' ? providerError : getErrorMessage(value),
+  ].filter(Boolean).join(' — ');
 }
 
 function extractTranslationValue(text: string): string | undefined {
@@ -93,10 +77,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     req.body as TranslateRequestBody;
 
 
-  // Lấy API key từ biến môi trường OPENROUTER_API_KEY
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: 'Server misconfiguration: OPENROUTER_API_KEY is not set' });
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+  if (!accountId || !apiToken) {
+    return res.status(500).json({
+      error: 'Server misconfiguration: CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN must be set',
+    });
   }
 
   if (!imageBase64) {
@@ -107,8 +93,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
 
-    // Lấy model từ biến môi trường OPENROUTER_MODEL, nếu không có thì dùng mặc định
-    const model = process.env.OPENROUTER_MODEL || 'nvidia/nemotron-3.5-super-vl:free';
+    const model = '@cf/meta/llama-4-scout-17b-16e-instruct';
     const sourceDesc = sourceLanguage === 'Auto Detect' ? 'ngôn ngữ được phát hiện' : sourceLanguage;
 
     const translationPrompt = [
@@ -120,41 +105,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .filter(Boolean)
       .join('\n');
 
-    // Gọi OpenRouter API
-    const openrouterRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': process.env.OPENROUTER_REFERER || '', // optional, for OpenRouter analytics
-        'X-Title': 'Gemini PDF Translator',
+    const cloudflareRes = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: translationPrompt },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:image/png;base64,${imageBase64}` },
+                },
+              ],
+            },
+          ],
+        }),
       },
-      body: JSON.stringify({
-        model,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: translationPrompt },
-              {
-                type: 'image_url',
-                image_url: { url: `data:image/png;base64,${imageBase64}` },
-              },
-            ],
-          },
-        ],
-      }),
-    });
+    );
 
-    if (!openrouterRes.ok) {
-      const errData: unknown = await openrouterRes.json().catch(() => ({}));
-      const message = getOpenRouterErrorMessage(errData, openrouterRes.status, model);
-      console.error('OpenRouter request failed:', { status: openrouterRes.status, model, error: errData });
+    if (!cloudflareRes.ok) {
+      const errData: unknown = await cloudflareRes.json().catch(() => ({}));
+      const message = getCloudflareErrorMessage(errData, cloudflareRes.status, model);
+      console.error('Cloudflare Workers AI request failed:', { status: cloudflareRes.status, model, error: errData });
       return res.status(500).json({ error: message });
     }
 
-    const openrouterData: any = await openrouterRes.json();
-    const rawText = openrouterData.choices?.[0]?.message?.content;
+    const cloudflareData: any = await cloudflareRes.json();
+    const rawText = cloudflareData.choices?.[0]?.message?.content;
 
     if (!rawText) {
       return res.status(200).json({ translation: 'No translation received' });
