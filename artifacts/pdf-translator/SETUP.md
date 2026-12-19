@@ -16,6 +16,7 @@ pnpm add -g vercel
 # .env.local
 CLOUDFLARE_ACCOUNT_ID=your_account_id
 CLOUDFLARE_API_TOKEN=your_workers_ai_api_token
+CLOUDFLARE_MODEL=@cf/google/gemma-4-26b-a4b-it
 ```
 
 ### 3. Run with Vercel CLI
@@ -71,18 +72,18 @@ pnpm run dev
 
 ## Cloudflare Workers AI Credentials
 
-This app uses Cloudflare Workers AI with the `@cf/meta/llama-4-scout-17b-16e-instruct` model.
+This app uses Cloudflare Workers AI. The default model is `@cf/google/gemma-4-26b-a4b-it`.
 
 - Create a Workers AI API token with `Workers AI - Read` and `Workers AI - Edit` permissions.
-- Local dev: set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `.env.local` to test the API route with `vercel dev`.
-- Production (Vercel): set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in your Project Settings → Environment Variables.
+- Local dev: set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and optionally `CLOUDFLARE_MODEL` in `.env.local` to test the API route with `vercel dev`.
+- Production (Vercel): set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and optionally `CLOUDFLARE_MODEL` in your Project Settings → Environment Variables. `CLOUDFLARE_MODEL` defaults to `@cf/google/gemma-4-26b-a4b-it` when unset.
 
 ---
 
-## API Key Security
+## Environment Variable Security
 
 ✅ **Why it's safe:**
-- The Cloudflare API token is stored only on the server (Vercel Environment Variable)
+- The Cloudflare API token and model selection are stored only on the server (Vercel Environment Variables)
 - It is never exposed to the browser or stored in localStorage
 - Frontend calls your own backend at `/api/translate`; the backend calls Cloudflare Workers AI
 
@@ -98,5 +99,5 @@ This app uses Cloudflare Workers AI with the `@cf/meta/llama-4-scout-17b-16e-ins
 
 The `/api` folder will automatically be deployed as Vercel Functions.
 
-Before using the app, set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in Project Settings → Environment Variables.
+Before using the app, set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in Project Settings → Environment Variables. To choose another model, add or update `CLOUDFLARE_MODEL` there, then redeploy.
 
